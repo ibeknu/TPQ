@@ -721,7 +721,8 @@
 
   <script>
     const STORAGE_KEY = 'tpq_alhikmah_state_v2';
-    const SHEETS_URL_KEY = 'tpq_alhikmah_sheets_url_v2';
+    const SESSION_KEY = 'tpq_nurul_iman_session_v1';
+    const SHEETS_URL_KEY = 'tpq_alhikmah_sheets_url_v3';
     const SPREADSHEET_ID = '1-dgKkoAML53QE8eoafKGERqmU1-o4sNAkm7q-ZxK-7A';
     const DEFAULT_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbyaoxvimLMhrcWcXDuf2w7bszvkwazB9Ek-e8vXfsvnAQlLp3w3pkuAu35hnEV4iEgl/exec';
 
@@ -753,6 +754,12 @@
         const savedUrl = localStorage.getItem(SHEETS_URL_KEY);
         if (savedUrl) state.sheetsUrl = savedUrl;
         else state.sheetsUrl = DEFAULT_SHEETS_URL;
+        const savedSess = localStorage.getItem(SESSION_KEY);
+        if (savedSess) {
+          const sObj = JSON.parse(savedSess);
+          if (sObj && sObj.session) state.session = sObj.session;
+          if (sObj && sObj.activeUstadzTab) state.activeUstadzTab = sObj.activeUstadzTab;
+        }
       } catch (e) {
         // Fallback silently in restricted storage
       }
@@ -764,6 +771,19 @@
       } catch (e) {
         // Ignore storage error
       }
+    }
+
+    function saveSession() {
+      try {
+        if (state.session) {
+          localStorage.setItem(SESSION_KEY, JSON.stringify({
+            session: state.session,
+            activeUstadzTab: state.activeUstadzTab
+          }));
+        } else {
+          localStorage.removeItem(SESSION_KEY);
+        }
+      } catch (e) {}
     }
 
     function todayISO() {
@@ -860,12 +880,14 @@
 
     function logout() {
       state.session = null;
+      saveSession();
       document.getElementById('app-shell').classList.add('hidden');
       document.getElementById('view-login').classList.remove('hidden');
       lucide.createIcons();
     }
 
     function enterApp() {
+      saveSession();
       document.getElementById('view-login').classList.add('hidden');
       document.getElementById('app-shell').classList.remove('hidden');
       updateSyncIndicators();
@@ -1060,6 +1082,7 @@
     // ==================== USTADZ VIEWS ====================
     function switchUstadzTab(tab) {
       state.activeUstadzTab = tab;
+      saveSession();
       ['input', 'kurikulum', 'santri', 'rekap'].forEach(t => {
         document.getElementById(`ustadz-tab-${t}`).classList.toggle('hidden', t !== tab);
       });
@@ -1658,6 +1681,7 @@ function doPost(e) {
     // ==================== BOOT ====================
     window.addEventListener('DOMContentLoaded', () => {
       loadState();
+      if (state.session) enterApp();
       updateSyncIndicators();
       lucide.createIcons();
       if (state.sheetsUrl) pullFromGoogleSheets(true);
