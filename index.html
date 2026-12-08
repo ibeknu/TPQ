@@ -721,9 +721,9 @@
 
   <script>
     const STORAGE_KEY = 'tpq_alhikmah_state_v2';
-    const SHEETS_URL_KEY = 'tpq_alhikmah_sheets_url';
+    const SHEETS_URL_KEY = 'tpq_alhikmah_sheets_url_v2';
     const SPREADSHEET_ID = '1-dgKkoAML53QE8eoafKGERqmU1-o4sNAkm7q-ZxK-7A';
-    const DEFAULT_SHEETS_URL = 'https://script.google.com/macros/s/AKfycbzT3MWdpzO5aMri779WLhPOCaMyRvYlNfMNsmVcAEpPQEtxoUp4za9jSlTtjKGwDe_z/exec';
+    const DEFAULT_SHEETS_URL = 'https://script.google.com/macros/s/AKfycby7vSnGx0ZvUIw55lwRs89Da2FidlgMk5uNZ7bjDYcNxfZ1YmmOEDmnpGwDRuw_6FXw/exec';
 
     const INITIAL_DATA = {
       santri: [],
@@ -1474,27 +1474,62 @@ Wassalamu'alaikum Wr. Wb.`;
       await pullFromGoogleSheets();
     }
 
+    function loadViaJsonp(baseUrl) {
+      return new Promise((resolve, reject) => {
+        const cbName = 'tpqJsonpCb_' + Date.now() + '_' + Math.floor(Math.random() * 1000);
+        const script = document.createElement('script');
+        const sep = baseUrl.includes('?') ? '&' : '?';
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error('Timeout membaca JSONP dari GAS'));
+        }, 12000);
+        function cleanup() {
+          clearTimeout(timer);
+          delete window[cbName];
+          if (script.parentNode) script.parentNode.removeChild(script);
+        }
+        window[cbName] = (data) => {
+          cleanup();
+          resolve(data);
+        };
+        script.onerror = () => {
+          cleanup();
+          reject(new Error('Gagal memuat script dari GAS'));
+        };
+        script.src = `${baseUrl}${sep}action=getAll&callback=${cbName}`;
+        document.body.appendChild(script);
+      });
+    }
+
     async function pullFromGoogleSheets(silent = false) {
       if (!state.sheetsUrl) return;
+      let json = null;
       try {
-        const res = await fetch(`${state.sheetsUrl}?action=getAll`);
+        const res = await fetch(`${state.sheetsUrl}?action=getAll`, { redirect: 'follow' });
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        const json = await res.json();
-        if (json && Array.isArray(json.santri) && json.santri.length > 0) {
-          state.data.santri = json.santri;
-          if (Array.isArray(json.setoran)) state.data.setoran = json.setoran;
-          if (Array.isArray(json.kurikulum)) state.data.kurikulum = json.kurikulum;
-          saveState();
-          if (state.session) enterApp();
+        json = await res.json();
+      } catch (fetchErr) {
+        try {
+          json = await loadViaJsonp(state.sheetsUrl);
+        } catch (jsonpErr) {
           if (!silent) {
-            showToast('Data berhasil ditarik dari Google Sheets!');
-            closeModal('modal-sheets');
+            showToast('Gagal mengambil data dari Apps Script URL. Pastikan kode doGet terbaru sudah di-deploy dengan akses Anyone.', 'error');
           }
-        } else if (!silent) {
-          showToast('Terhubung ke Sheets, namun format data kosong.', 'warning');
+          return;
         }
-      } catch (err) {
-        if (!silent) showToast('Gagal mengambil data dari Apps Script URL. Periksa izin deploy (Anyone).', 'error');
+      }
+      if (json && Array.isArray(json.santri)) {
+        state.data.santri = json.santri;
+        state.data.setoran = Array.isArray(json.setoran) ? json.setoran : [];
+        state.data.kurikulum = Array.isArray(json.kurikulum) ? json.kurikulum : [];
+        saveState();
+        if (state.session) enterApp();
+        if (!silent) {
+          showToast(`Data berhasil ditarik (${json.santri.length} santri) dari Google Sheets!`);
+          closeModal('modal-sheets');
+        }
+      } else if (!silent) {
+        showToast('Terhubung ke Sheets, namun format JSON tidak sesuai.', 'warning');
       }
     }
 
@@ -1517,15 +1552,23 @@ Wassalamu'alaikum Wr. Wb.`;
 function doGet(e) {
   const ss = SpreadsheetApp.getActiveSpreadsheet();
   const toObj = (sheetName, mapFn) => {
-    const rows = ss.getSheetByName(sheetName).getDataRange().getValues();
+    const sh = ss.getSheetByName(sheetName);
+    if (!sh) return [];
+    const rows = sh.getDataRange().getValues();
     return rows.slice(1).filter(r => r[0]).map(mapFn);
   };
+  const fmtDate = (v) => v instanceof Date ? Utilities.formatDate(v, 'GMT+7', 'yyyy-MM-dd') : String(v || '');
   const data = {
-    santri: toObj('Data_Santri', r => ({ kode: r[0], nama: r[1], hp: String(r[2]), wali: r[3], jenjang: r[4], kelas: r[5], guru: r[6], targetSemester: r[7] })),
-    setoran: toObj('Setoran_Harian', r => ({ id: r[0], tanggal: Utilities.formatDate(new Date(r[1]), 'GMT+7', 'yyyy-MM-dd'), kode: r[2], nama: r[3], materi: r[4], detail: r[5], predikat: r[6], catatan: r[7], penginput: r[8] })).reverse(),
-    kurikulum: toObj('Target_Kurikulum', (r, i) => ({ id: 'K-' + (i+1), kode: r[0], kategori: r[3], item: r[4], status: r[5], tanggal: String(r[6]) }))
+    santri: toObj('Data_Santri', r => ({ kode: String(r[0]), nama: String(r[1]), hp: String(r[2]), wali: String(r[3]), jenjang: String(r[4]), kelas: String(r[5]), guru: String(r[6]), targetSemester: String(r[7]) })),
+    setoran: toObj('Setoran_Harian', r => ({ id: String(r[0]), tanggal: fmtDate(r[1]), kode: String(r[2]), nama: String(r[3]), materi: String(r[4]), detail: String(r[5]), predikat: String(r[6]), catatan: String(r[7]), penginput: String(r[8]) })).reverse(),
+    kurikulum: toObj('Target_Kurikulum', (r, i) => ({ id: 'K-' + (i+1), kode: String(r[0]), kategori: String(r[3]), item: String(r[4]), status: String(r[5]), tanggal: fmtDate(r[6]) }))
   };
-  return ContentService.createTextOutput(JSON.stringify(data)).setMimeType(ContentService.MimeType.JSON);
+  const jsonText = JSON.stringify(data);
+  const cb = e && e.parameter && e.parameter.callback;
+  if (cb) {
+    return ContentService.createTextOutput(cb + '(' + jsonText + ')').setMimeType(ContentService.MimeType.JAVASCRIPT);
+  }
+  return ContentService.createTextOutput(jsonText).setMimeType(ContentService.MimeType.JSON);
 }
 
 function doPost(e) {
